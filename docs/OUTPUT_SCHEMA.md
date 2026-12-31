@@ -25,3 +25,15 @@ JSONL encodes one object per line; JSON encodes the same objects in an array.
 | metadata.chunk_config | object | strategy, max_words, overlap_words_cap |
 
 Retrieve the paragraph by paragraph_id from corpus.sqlite3 or paragraphs.jsonl and slice raw_text[start:end] to reconstruct the chunk. Source offsets are not page coordinates or byte offsets. The full normalized document (including segment metadata) is retained in the SQLite documents table. Header/footer passages are not indexed by default. The manifest records file hashes to detect accidental corruption; it is not a signed security boundary.
+
+### Additive context metadata (1.2 candidate)
+
+`metadata.context_links` has schema `pcs.context.v1`:
+
+- `heading_paths`: ordered heading paragraph IDs, levels, and list of chunk IDs for each heading.
+- `previous_chunk_id`, `next_chunk_id`: adjacent chunk IDs only within an identical heading/scope/container group, or null.
+- `table_row_peer_chunk_ids`: other chunks in the same physical table row (not merged into the current passage).
+- `note_targets`: paragraph-level note reference, target chunk IDs, and status indexed/no_indexed_text.
+- `note_backlinks`: referring paragraph IDs, segment indices, source chunk IDs.
+
+All chunk IDs refer to the same exported dataset. When a source paragraph is unindexed or has no materialized chunk, its ID list is empty. Notes and headings are not copied into text; context expansion is the consumer's choice. Links are structural, not inferred translations.

@@ -4,7 +4,8 @@ import argparse,collections,csv,hashlib,json,re,statistics,time
 from pathlib import Path
 from normalizer import normalize
 
-STRATEGIES=('fixed','paragraph','sentence_structure')
+STRATEGIES=('fixed','paragraph','sentence_structure','hierarchical','lexical_structure')
+STRUCTURED={'sentence_structure','hierarchical','lexical_structure'}
 SCHEMA='pcs.chunk.v1'
 def canonical(x):return json.dumps(x,ensure_ascii=False,sort_keys=True,separators=(',',':'))
 def digest(x):return hashlib.sha256(canonical(x).encode('utf-8')).hexdigest()
@@ -73,7 +74,16 @@ def make_units(group,strategy,size,by_id):
                     sections.append(current);current=[]
             if current:sections.append(current)
         for section in sections:
-            units.extend(section[i:i+size] for i in range(0,len(section),size))
+            # New structure-aware methods split very long sentences into balanced units.
+            if strategy in ('hierarchical','lexical_structure') and len(section)>size:
+                parts=(len(section)+size-1)//size
+                base,extra=divmod(len(section),parts)
+                offset=0
+                for j in range(parts):
+                    end=offset+base+(j<extra)
+                    units.append(section[offset:end]);offset=end
+            else:
+                units.extend(section[i:i+size] for i in range(0,len(section),size))
     return units
 
 def pack(units,size,overlap):
@@ -94,6 +104,40 @@ def pack(units,size,overlap):
             reused-=len(units[next_i]);next_i+=1
         i=next_i
 
+def balanced_pack(units,size,overlap,by_id,lexical=False):
+    """Partition contiguous sentence units, minimizing chunk count, short cores, then
+    boundary cost / imbalance. Add optional whole-unit overlap only into spare budget."""
+    n=len(units)
+    if not n:return
+    if any(not 0<len(u)<=size for u in units):raise ValueError('Invalid sentence unit')
+    penalties=[0]*(n+1)
+    if lexical:
+        vocab=[]
+        for u in units:
+            text=' '.join(by_id[pid]['raw_text'][a:b] for pid,a,b in u)
+            vocab.append(set(re.findall(r'\w+',normalize(text)['search_relaxed'])))
+        for j in range(1,n):
+            a,b=vocab[j-1],vocab[j]
+            # Integer Jaccard affinity. Splitting lexically related units costs more.
+            penalties[j]=1000*len(a&b)//max(1,len(a|b))
+    best=[None]*(n+1);end=[0]*n;best[n]=(0,0,0,0)
+    for i in range(n-1,-1,-1):
+        count=0
+        for j in range(i,n):
+            count+=len(units[j])
+            if count>size:break
+            tail=best[j+1]
+            score=(1+tail[0],int(4*count<size)+tail[1],penalties[j+1]+tail[2],(size-count)**2+tail[3])
+            if best[i] is None or score<best[i]:
+                best[i]=score;end[i]=j+1
+    i=0;prev=0
+    while i<n:
+        j=end[i];count=sum(map(len,units[i:j]));k=i;reused=0
+        while k>prev and reused+len(units[k-1])<=min(overlap,size-count):
+            k-=1;reused+=len(units[k])
+        yield [span for u in units[k:j] for span in u]
+        prev=i;i=j
+
 def merge_spans(items):
     out=[]
     for pid,start,end in items:
@@ -108,8 +152,10 @@ def chunks(pars,docs,refs,sid,strategy,size,overlap):
     if strategy not in STRATEGIES or size<1 or overlap<0 or overlap>=size:raise ValueError('Invalid chunk configuration')
     by_id={p['paragraph_id']:p for p in pars};by_ref=collections.defaultdict(list)
     for e in refs:by_ref[e['paragraph_id']].append(e)
-    for g in groups(pars,strategy=='sentence_structure'):
-        for items in pack(make_units(g,strategy,size,by_id),size,overlap):
+    for g in groups(pars,strategy in STRUCTURED):
+        units=make_units(g,strategy,size,by_id)
+        packed=balanced_pack(units,size,overlap,by_id,strategy=='lexical_structure') if strategy in ('hierarchical','lexical_structure') else pack(units,size,overlap)
+        for items in packed:
             spans=merge_spans(items);raw=render(spans,by_id); views=normalize(raw)
             p=by_id[spans[0]['paragraph_id']];ids=list(dict.fromkeys(s['paragraph_id'] for s in spans))
             edges=[r for pid in ids for r in by_ref[pid]]
@@ -132,6 +178,10 @@ def quality(pars,result,size,overlap=None):
         views=normalize(c['raw_text'])
         assert all(c[k]==views[k] for k in ('display_text','search_text','search_relaxed'))
         repeated_words=0
+        expected_headings=[json.loads(x) for x in dict.fromkeys(canonical(by_id[s['paragraph_id']]['heading_context']) for s in c['source_spans'])]
+        assert c['heading_contexts']==expected_headings, 'Heading metadata mismatch'
+        if c.get('config',{}).get('strategy') in STRUCTURED:
+            assert len({group_key(by_id[s['paragraph_id']],True) for s in c['source_spans']})==1, 'Heading boundary crossed'
         assert 0<c['word_count']<=size and len(re.findall(r'\S+',c['raw_text']))==c['word_count']
         words.append(c['word_count']); short+=c['word_count']<size/4
         for s in c['source_spans']:
@@ -153,11 +203,12 @@ def quality(pars,result,size,overlap=None):
         unique+=count
         if count!=len(by_id[pid]['raw_text']):miss.append(pid)
     expected=sum(len(by_id[pid]['raw_text']) for pid in eligible)
+    short_groups=sum(4*sum(len(re.findall(r'\S+',p['raw_text'])) for p in g)<size for g in groups(pars,True))
     return {'chunks':len(result),'eligible_paragraphs':len(eligible),'covered_paragraphs':len(eligible)-len(miss),
             'eligible_chars':expected,'unique_chars_covered':unique,'coverage_ratio':unique/expected if expected else 1.0,
             'repeated_source_chars':total_covered-unique,'redundancy_ratio':(total_covered-unique)/expected if expected else 0.0,
             'mean_words':round(statistics.mean(words),3) if words else 0,'median_words':statistics.median(words) if words else 0,
-            'max_words':max(words,default=0),'short_chunks':short,'reconstruction':'pass','missing_paragraph_ids':sorted(miss)}
+            'max_words':max(words,default=0),'short_chunks':short,'short_chunk_ratio':short/len(words) if words else 0.0,'intrinsically_short_heading_groups':short_groups,'reconstruction':'pass','missing_paragraph_ids':sorted(miss)}
 
 def main():
     a=argparse.ArgumentParser();a.add_argument('--snapshot',type=Path,required=True);a.add_argument('--output',type=Path,required=True);a.add_argument('--max-words',type=int,default=160);a.add_argument('--overlap-words',type=int,default=24);args=a.parse_args()

@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse,csv,datetime,hashlib,json,os,shutil,tempfile,traceback,uuid
 from pathlib import Path
 from collections import Counter
-import extractor,audit,normalizer,corpus,chunker,quality_report
+import extractor,audit,normalizer,corpus,chunker,quality_report,context_links
 
 HERE=Path(__file__).resolve().parent
 SCHEMA='pcs.rag.dataset.v1'
@@ -69,14 +69,14 @@ def scan(root):
             files.append(p)
     return sorted(files,key=lambda p:(p.relative_to(root).as_posix().casefold(),p.relative_to(root).as_posix()))
 
-def export_row(c,docs,snapshot):
+def export_row(c,docs,snapshot,links):
     d=docs[c['document_id']]
     return {'id':c['chunk_id'],'text':c['display_text'],'raw_text':c['raw_text'],'search_text':c['search_text'],'search_relaxed':c['search_relaxed'],
       'metadata':{'schema':SCHEMA,'snapshot_id':snapshot,'document_id':c['document_id'],'source_paths':[a['relative_path'] for a in d['aliases']],
                   'title':d['title'],'source_url':d['source_url'],'rights_status':d['rights_status'],'release_allowed':d['release_allowed'],
                   'scope':c['scope'],'container_context':c['container_context'],'heading_contexts':c['heading_contexts'],
                   'source_spans':c['source_spans'],'paragraph_note_refs':c['paragraph_note_refs'],'paragraph_legacy_symbol_count':c['paragraph_legacy_symbol_count'],
-                  'word_count':c['word_count'],'chunk_config':c['config']}}
+                  'word_count':c['word_count'],'chunk_config':c['config'],'context_links':links}}
 
 def run(input_dir,workspace,strategy,size,overlap,catalog):
     if not __debug__:raise RuntimeError('Run Python without -O; quality checks require assertions')
@@ -149,14 +149,15 @@ def run(input_dir,workspace,strategy,size,overlap,catalog):
         if any(not ref['resolved'] for ref in refs):raise ValueError('Unresolved note references in corpus')
         q=chunker.quality(pars,chunks,size,overlap)
         if q['missing_paragraph_ids'] or not chunks:raise ValueError('Empty or incomplete chunk dataset')
-        dataset=[export_row(c,docs,m['snapshot_id']) for c in chunks]
+        graph=context_links.build(pars,chunks,refs)
+        dataset=[export_row(c,docs,m['snapshot_id'],graph[c['chunk_id']]) for c in chunks]
         chunker.write_jsonl(staging/'dataset.jsonl',dataset);dump(staging/'dataset.json',dataset)
         if list(chunker.jsonl(staging/'dataset.jsonl'))!=dataset or read(staging/'dataset.json')!=dataset:raise ValueError('Export roundtrip failed')
         # Recheck input inventory and hashes before publication.
         if [p.relative_to(input_dir).as_posix() for p in scan(input_dir)]!=[p.relative_to(input_dir).as_posix() for p in files] or any(corpus.filehash(input_dir/r['file'])!=r['sha256'] for r in rows):
             raise ValueError('Inputs changed during pipeline')
         report.update(status='pass',snapshot_id=m['snapshot_id'],corpus_summary=m['summary'],quality=q,
-                      strategy=strategy,max_words=size,overlap_words_cap=overlap,warnings=dict(warning_counts),
+                      strategy=strategy,max_words=size,overlap_words_cap=overlap,context_links=context_links.metrics(graph),warnings=dict(warning_counts),
                       dataset_files={n:corpus.filehash(staging/n) for n in ('dataset.json','dataset.jsonl')},
                       document_count=len(docs),dataset_records=len(dataset),empty_search_chunks=sum(not c['search_text'] for c in chunks),documents_without_chunks=sorted(set(docs)-{c['document_id'] for c in chunks}))
         quality=quality_report.build(docs,grouped_p,grouped_r,chunks,diagnostics,size,overlap)

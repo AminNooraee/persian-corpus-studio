@@ -2,7 +2,7 @@
 
 **An offline, provenance-preserving DOCX-to-RAG dataset pipeline for Persian and Arabic.**
 
-Version: 1.1.0-rc.1 · Python 3.11+ · MIT (source code only) · [راهنمای فارسی](docs/README_FA.md)
+Version: 1.2.0-rc.1 · Python 3.11+ · MIT (source code only) · [راهنمای فارسی](docs/README_FA.md)
 
 PCS converts a folder of Word documents into a versioned SQLite/JSONL corpus and chunk-level JSON/JSONL datasets. It keeps raw text, structural relationships, normalized retrieval views, and source offsets together. It does not require an LLM, API key, vector database, or internet access after dependency installation.
 
@@ -53,6 +53,8 @@ Run the same command after adding, editing, deleting or renaming input documents
 | fixed | Word windows with overlap up to the configured cap |
 | paragraph (default) | Packs paragraphs; splits an oversized paragraph at word boundaries |
 | sentence_structure | Heuristic punctuation boundaries and explicit heading context |
+| hierarchical | Balanced contiguous sentence groups within explicit heading/scope/container boundaries |
+| lexical_structure | Same boundaries, with a lexical Jaccard affinity penalty at candidate cuts |
 
 All methods preserve document, body/note scope, and physical table-cell/textbox boundaries. No semantic model is used. The word budget counts whitespace-delimited words, **not model tokens**. Use the downstream model's tokenizer before embedding or generation.
 
@@ -145,3 +147,19 @@ Run the synthetic gold/stress benchmark in a **new output directory**:
 On Linux use `python benchmarks/run_benchmark.py --output benchmark_50 --documents 50 --long-paragraphs 1000`. The benchmark validates exact body paragraphs against generated gold, full eligible-source coverage, identical cold/warm dataset hashes and cache hits. It is not a visual-layout or RAG relevance benchmark. Use `--documents 200` for a larger workload. Do not commit generated datasets or local reports.
 
 This candidate retains the dataset v1 schema. Source/code signatures change between releases; caches rebuild and chunk IDs may change. Keep previous datasets and re-index if upgrading. Existing successful runs are not overwritten.
+
+## Structure-aware chunking (1.2 candidate)
+
+The default remains `paragraph`; select `hierarchical` or `lexical_structure` explicitly. Both preserve explicit headings, note scopes, table cells and textboxes; they balance long sentences and optimize contiguous core partitions (chunk count, short cores, lexical boundary penalty if enabled, then balance). Whole-unit overlap is added only into available space and stays within the configured cap. The lexical strategy uses local word overlap, not embeddings or translation matching. The budget is whitespace words, not model tokens.
+
+All strategies now export additive `metadata.context_links`: heading chunk IDs, previous/next IDs within the same structural group, table-row peer IDs, note target IDs and reverse pointers to referring passages. These do not alter passage text or source offsets. Empty/unindexed notes are explicitly labeled. Use these links for controlled context expansion; they are not semantic relationships. No automatic verse/translation matching is claimed.
+
+Compare all five strategies on identical input:
+
+```powershell
+.\.venv\Scripts\python.exe benchmarks\compare_strategies.py --output benchmark_compare_50 --documents 50 --long-paragraphs 1000
+```
+
+Or add `--input "D:\Books"` for local DOCX files. Output includes comparison.json and comparison.csv. It measures coverage, redundancy, chunk lengths, unavoidable small structural groups, context link counts and runtime; it is not a retrieval benchmark. Model-specific token budgets and embedding-based semantic segmentation require a selected tokenizer/model and are not implemented in this candidate.
+
+Version migration: chunk IDs may change due to code signatures; rebuild downstream indexes. Dataset v1 retains existing fields and adds optional context_links metadata.

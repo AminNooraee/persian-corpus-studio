@@ -1,7 +1,7 @@
 param(
     [string]$InputDirectory = "",
     [string]$Workspace = "",
-    [ValidateSet("fixed","paragraph","sentence_structure")]
+    [ValidateSet("fixed","paragraph","sentence_structure","hierarchical","lexical_structure")]
     [string]$Strategy = "paragraph",
     [int]$MaxWords = 160,
     [int]$OverlapWords = 24,

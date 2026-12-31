@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.0-rc.1 — Structure-aware chunking candidate
+
+- Balanced hierarchical and lexical-boundary strategies with strict source boundaries and overlap caps.
+- Add source-linked headings, same-section neighbors, table-row peers and bidirectional note navigation to all exported records.
+- Compare five algorithms against identical corpus snapshots, including intrinsic short-group diagnostics.
+- Preserve paragraph default and word-budget semantics; model tokenizer and embedding segmentation remain future work.
+- New regression and randomized tests; chunk IDs may change on upgrade.
+
 ## 1.1.0-rc.1 — Quality audit candidate
 
 - Audit header/footer paragraphs and exact physical table-cell paths, including wrapped cells.
