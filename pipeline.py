@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse,csv,datetime,hashlib,json,os,shutil,tempfile,traceback,uuid
 from pathlib import Path
 from collections import Counter
-import extractor,audit,normalizer,corpus,chunker
+import extractor,audit,normalizer,corpus,chunker,quality_report
 
 HERE=Path(__file__).resolve().parent
 SCHEMA='pcs.rag.dataset.v1'
@@ -14,10 +14,10 @@ def code_hash(names):
     return corpus.digest({n:corpus.filehash(HERE/n) for n in names})
 def atomic_json(p,x):
     t=p.with_name(p.name+'.'+uuid.uuid4().hex+'.tmp');dump(t,x);os.replace(t,p)
-def valid_cache(path):
+def valid_cache(path,required):
     try:
         m=read(path/'cache_manifest.json')
-        return bool(m['files']) and all(Path(n).name==n and corpus.filehash(path/n)==sha for n,sha in m['files'].items())
+        return set(m['files'])==set(required) and all(Path(n).name==n and corpus.filehash(path/n)==sha for n,sha in m['files'].items())
     except (OSError,ValueError,KeyError,TypeError):return False
 def cache_write(path,writer):
     path.parent.mkdir(parents=True,exist_ok=True)
@@ -32,16 +32,16 @@ def cache_write(path,writer):
         shutil.rmtree(tmp,ignore_errors=True);raise
 
 def check_audit(q):
-    checks=[q['body']]+[v for kind in q['notes'].values() for v in kind.values()]
+    checks=[q['body']]+[v for kind in q['notes'].values() for v in kind.values()]+list(q['headers_footers'].values())
     for x in checks:
         if not (x['paragraphs_exact']==x['paragraphs_total'] and x['paragraph_order_exact'] and not x['duplicate_paragraph_paths']
-                and x['table_paths_exact'] and x['textbox_paths_exact'] and x['physical_cells_total']==x['physical_cells_found']
+                and x['table_paths_exact'] and x['cell_paths_exact'] and x['textbox_paths_exact'] and x['physical_cells_total']==x['physical_cells_found']
                 and x['note_refs_exact']==x['note_refs_total'] and x['symbols_exact']==x['symbols_total']):
             raise ValueError('Structural audit mismatch')
 
 def ingest(path,sha,cache_root,signature):
     cache=cache_root/signature/sha
-    reused=valid_cache(cache)
+    reused=valid_cache(cache,{'normalized.json','audit.json','qa.json'})
     if not reused:
         def writer(tmp):
             doc=extractor.extract(path)
@@ -55,7 +55,7 @@ def ingest(path,sha,cache_root,signature):
             dump(tmp/'normalized.json',normalized);dump(tmp/'audit.json',q);dump(tmp/'qa.json',qa)
         cache_write(cache,writer)
     if corpus.filehash(path)!=sha:raise ValueError('Input changed after hashing')
-    d=read(cache/'normalized.json');qa=read(cache/'qa.json')
+    d=read(cache/'normalized.json');qa=read(cache/'qa.json');check_audit(read(cache/'audit.json'))
     if d['sha256']!=sha or not qa['raw_preserved'] or qa['idempotence']!='pass':raise ValueError('Cache provenance invalid')
     return cache,d,qa,reused
 
@@ -67,7 +67,7 @@ def scan(root):
         if p.is_file() and p.suffix.lower()=='.docx' and not p.name.startswith('~$'):
             if not p.resolve().is_relative_to(root.resolve()):raise ValueError('Input escapes root')
             files.append(p)
-    return sorted(files,key=lambda p:p.relative_to(root).as_posix().casefold())
+    return sorted(files,key=lambda p:(p.relative_to(root).as_posix().casefold(),p.relative_to(root).as_posix()))
 
 def export_row(c,docs,snapshot):
     d=docs[c['document_id']]
@@ -99,7 +99,7 @@ def run(input_dir,workspace,strategy,size,overlap,catalog):
         extraction_sig=code_hash(['extractor.py','audit.py','normalizer.py','pipeline.py'])
         chunk_sig=code_hash(['chunker.py','normalizer.py','corpus.py','pipeline.py'])
         phase=staging/'normalized';phase.mkdir()
-        rows=[];seen_hashes=set();warning_counts=Counter()
+        rows=[];seen_hashes=set();warning_counts=Counter();diagnostics={}
         for p in files:
             rel=p.relative_to(input_dir)
             # Case-sensitive or distinct filenames with same stem cannot silently overwrite.
@@ -113,6 +113,7 @@ def run(input_dir,workspace,strategy,size,overlap,catalog):
                 if sha not in seen_hashes:
                     warning_counts.update(w['type'] for w in d['warnings'])
                     seen_hashes.add(sha)
+                    diagnostics[sha]={'warnings':Counter(w['type'] for w in d['warnings']), 'normalization_counts':qa['counts'], 'unicode_issues':qa['issues'], 'structural_audit':quality_report.audit_metrics(read(cache/'audit.json'))}
                 target.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(cache/'normalized.json',target)
                 rows.append({'file':rel.as_posix(),'status':'ok','sha256':sha,'raw_preserved':True,'idempotence':'pass','paragraphs':qa['counts']['paragraphs'],'unique_paragraph_ids':qa['unique_paragraph_ids']})
             except Exception as e:report['errors'].append({'file':rel.as_posix(),'error':str(e)})
@@ -131,21 +132,22 @@ def run(input_dir,workspace,strategy,size,overlap,catalog):
             rev=corpus.digest([chunk_sig,did,strategy,size,overlap])
             cachekey=corpus.digest([rev,d['source_kind'],d['release_allowed']])
             cache=workspace/'cache'/'chunks'/cachekey
-            hit=valid_cache(cache)
+            hit=valid_cache(cache,{'chunks.jsonl'})
             if not hit:
                 def writer(tmp):
                     cs=list(chunker.chunks(local_p,{did:d},local_r,rev,strategy,size,overlap))
-                    q=chunker.quality(local_p,cs,size)
+                    q=chunker.quality(local_p,cs,size,overlap)
                     if q['missing_paragraph_ids']:raise ValueError('Chunk coverage failed')
                     chunker.write_jsonl(tmp/'chunks.jsonl',cs)
                 cache_write(cache,writer)
             cs=list(chunker.jsonl(cache/'chunks.jsonl'))
-            q=chunker.quality(local_p,cs,size)
+            q=chunker.quality(local_p,cs,size,overlap)
             if q['missing_paragraph_ids']:raise ValueError('Cached chunk coverage failed')
             if any(c['snapshot_id']!=rev or c['document_id']!=did or c['config']!={'strategy':strategy,'max_words':size,'overlap_words_cap':overlap} for c in cs):raise ValueError('Cached chunk provenance mismatch')
             report['chunk_cache_hits' if hit else 'chunked_new_documents']+=1
             chunks.extend(cs)
-        q=chunker.quality(pars,chunks,size)
+        if any(not ref['resolved'] for ref in refs):raise ValueError('Unresolved note references in corpus')
+        q=chunker.quality(pars,chunks,size,overlap)
         if q['missing_paragraph_ids'] or not chunks:raise ValueError('Empty or incomplete chunk dataset')
         dataset=[export_row(c,docs,m['snapshot_id']) for c in chunks]
         chunker.write_jsonl(staging/'dataset.jsonl',dataset);dump(staging/'dataset.json',dataset)
@@ -157,10 +159,14 @@ def run(input_dir,workspace,strategy,size,overlap,catalog):
                       strategy=strategy,max_words=size,overlap_words_cap=overlap,warnings=dict(warning_counts),
                       dataset_files={n:corpus.filehash(staging/n) for n in ('dataset.json','dataset.jsonl')},
                       document_count=len(docs),dataset_records=len(dataset),empty_search_chunks=sum(not c['search_text'] for c in chunks),documents_without_chunks=sorted(set(docs)-{c['document_id'] for c in chunks}))
+        quality=quality_report.build(docs,grouped_p,grouped_r,chunks,diagnostics,size,overlap)
+        dump(staging/'quality_report.json',quality)
+        (staging/'quality_report.html').write_text(quality_report.html_report(quality),encoding='utf-8')
+        report['quality_report_files']={n:corpus.filehash(staging/n) for n in ('quality_report.json','quality_report.html')}
         shutil.rmtree(phase)
         dump(staging/'summary.json',report)
         dest=workspace/'runs'/runid;staging.rename(dest)
-        atomic_json(workspace/'LATEST.json',{'run_id':runid,'snapshot_id':m['snapshot_id'],'dataset_jsonl':str(dest/'dataset.jsonl'),'dataset_json':str(dest/'dataset.json'),'summary':str(dest/'summary.json')})
+        atomic_json(workspace/'LATEST.json',{'run_id':runid,'snapshot_id':m['snapshot_id'],'dataset_jsonl':str(dest/'dataset.jsonl'),'dataset_json':str(dest/'dataset.json'),'summary':str(dest/'summary.json'),'quality_report':str(dest/'quality_report.json'),'quality_html':str(dest/'quality_report.html')})
         return dest,report
     except BaseException as e:
         report['status']='error';report['failure']=str(e)

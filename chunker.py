@@ -21,6 +21,7 @@ def write_jsonl(p,rows):
 def load_snapshot(root):
     m=json.loads((root/'manifest.json').read_text(encoding='utf-8'))
     if m['schema']!='pcs.corpus.v1' or digest(m['fingerprint'])!=m['snapshot_id']:raise ValueError('Invalid corpus manifest')
+    if set(m['files'])!={'documents.jsonl','paragraphs.jsonl','notes.jsonl','note_refs.jsonl','corpus.sqlite3','summary.json'}:raise ValueError('Incomplete corpus manifest')
     for name,sha in m['files'].items():
         if Path(name).name!=name or filehash(root/name)!=sha:raise ValueError('Corpus file integrity mismatch: '+name)
     pars=list(jsonl(root/'paragraphs.jsonl')); docs={d['document_id']:d for d in jsonl(root/'documents.jsonl')}
@@ -124,17 +125,26 @@ def chunks(pars,docs,refs,sid,strategy,size,overlap):
 def quality(pars,result,size,overlap=None):
     by_id={p['paragraph_id']:p for p in pars}
     eligible={p['paragraph_id'] for p in pars if (p['scope']=='body' or p['scope'].startswith(('footnotes:','endnotes:'))) and p['raw_text'].strip()}
-    spans=collections.defaultdict(list);total_covered=0;words=[];seen=set();short=0
+    spans=collections.defaultdict(list);highwater={};total_covered=0;words=[];seen=set();short=0
     for c in result:
         assert c['chunk_id'] not in seen;seen.add(c['chunk_id'])
         assert c['raw_text']==render(c['source_spans'],by_id)
+        views=normalize(c['raw_text'])
+        assert all(c[k]==views[k] for k in ('display_text','search_text','search_relaxed'))
+        repeated_words=0
         assert 0<c['word_count']<=size and len(re.findall(r'\S+',c['raw_text']))==c['word_count']
         words.append(c['word_count']); short+=c['word_count']<size/4
         for s in c['source_spans']:
             p=by_id[s['paragraph_id']];assert s['paragraph_id'] in eligible
             assert p['document_id']==c['document_id'] and p['scope']==c['scope'] and p['container_context']==c['container_context']
             start,end=s['start'],s['end'];assert 0<=start<end<=len(p['raw_text'])
-            spans[s['paragraph_id']].append((start,end));total_covered+=end-start
+            pid=s['paragraph_id'];prior=highwater.get(pid,0)
+            assert start<=prior, 'Source spans out of order or gapped'
+            repeated_words+=len(re.findall(r'\S+',p['raw_text'][start:min(end,prior)]))
+            highwater[pid]=max(prior,end)
+            spans[pid].append((start,end));total_covered+=end-start
+        assert repeated_words<c['word_count'], 'Chunk has no new source words'
+        if overlap is not None: assert repeated_words<=overlap, 'Overlap cap exceeded'
     unique=0;miss=[]
     for pid in eligible:
         end=0;count=0
@@ -147,14 +157,14 @@ def quality(pars,result,size,overlap=None):
             'eligible_chars':expected,'unique_chars_covered':unique,'coverage_ratio':unique/expected if expected else 1.0,
             'repeated_source_chars':total_covered-unique,'redundancy_ratio':(total_covered-unique)/expected if expected else 0.0,
             'mean_words':round(statistics.mean(words),3) if words else 0,'median_words':statistics.median(words) if words else 0,
-            'max_words':max(words,default=0),'short_chunks':short,'reconstruction':'pass','missing_paragraph_ids':miss}
+            'max_words':max(words,default=0),'short_chunks':short,'reconstruction':'pass','missing_paragraph_ids':sorted(miss)}
 
 def main():
     a=argparse.ArgumentParser();a.add_argument('--snapshot',type=Path,required=True);a.add_argument('--output',type=Path,required=True);a.add_argument('--max-words',type=int,default=160);a.add_argument('--overlap-words',type=int,default=24);args=a.parse_args()
     m,pars,docs,refs=load_snapshot(args.snapshot);out=args.output;out.mkdir(parents=True,exist_ok=False);reports=[]
     for s in STRATEGIES:
         t=time.perf_counter();result=list(chunks(pars,docs,refs,m['snapshot_id'],s,args.max_words,args.overlap_words))
-        q=quality(pars,result,args.max_words)
+        q=quality(pars,result,args.max_words,args.overlap_words)
         if q['missing_paragraph_ids']:raise ValueError('Coverage failure')
         name=out/(s+'.jsonl');write_jsonl(name,result)
         # Confirm persisted data round-trips.
@@ -164,7 +174,7 @@ def main():
         for kind in sorted({d['source_kind'] for d in docs.values()}):
             subset=[p for p in pars if docs[p['document_id']]['source_kind']==kind]
             selected=[c for c in result if c['source_kind']==kind]
-            strata[kind]=quality(subset,selected,args.max_words)
+            strata[kind]=quality(subset,selected,args.max_words,args.overlap_words)
         q.update(strategy=s,seconds=time.perf_counter()-t,sha256=filehash(name),by_source_kind=strata);reports.append(q)
         print(s,canonical(q),flush=True)
     summary={'schema':SCHEMA,'snapshot_id':m['snapshot_id'],'max_words':args.max_words,'overlap_words_cap':args.overlap_words,

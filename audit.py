@@ -1,5 +1,6 @@
 """Independent XML inventory and structural comparison. Not visual ground truth."""
 from pathlib import Path
+import re
 from collections import Counter
 from zipfile import ZipFile
 from lxml import etree as E
@@ -50,14 +51,16 @@ def compare(root,blocks):
         elif typ=='textbox': ab.append(k)
     er=[k for k,v in expected.items() if v[0].strip()]
     refs=sum(len(v[1]) for v in expected.values()); syms=sum(len(v[2]) for v in expected.values())
-    count_cells=sum(len(xp(t,'./w:tr/w:tc')) for t in xp(root,'.//w:tbl['+CANON+']'))
+    expected_cells={c.getroottree().getpath(c) for c in xp(root,'.//w:tc['+CANON+']')}
+    actual_cell_paths=[c['path'] for b in iter_nodes(blocks) if b['type']=='table' for row in b['rows'] for c in row['cells']]
+    count_cells=len(expected_cells)
     actual_cells=sum(len(row['cells']) for b in iter_nodes(blocks) if b['type']=='table' for row in b['rows'])
     return dict(paragraphs_total=len(expected),paragraphs_exact=sum(actual.get(k)==v for k,v in expected.items()),
                 nonempty_total=len(er),nonempty_text_exact=sum(k in actual and actual[k][0]==expected[k][0] for k in er),
                 missing_paragraph_paths=list(expected.keys()-actual.keys()),extra_paragraph_paths=list(actual.keys()-expected.keys()),
                 duplicate_paragraph_paths=dup,paragraph_order_exact=list(expected)==list(actual),
                 tables_total=len(tables),tables_found=len(tables.intersection(at)),table_paths_exact=len(at)==len(tables) and set(at)==tables,
-                physical_cells_total=count_cells,physical_cells_found=actual_cells,
+                physical_cells_total=count_cells,physical_cells_found=actual_cells,cell_paths_exact=len(actual_cell_paths)==count_cells and set(actual_cell_paths)==expected_cells,
                 textboxes_total=len(boxes),textboxes_found=len(boxes.intersection(ab)),textbox_paths_exact=len(ab)==len(boxes) and set(ab)==boxes,
                 note_refs_total=refs,note_refs_exact=sum(len(v[1]) for k,v in expected.items() if k in actual and actual[k][1]==v[1]),
                 symbols_total=syms,symbols_exact=sum(len(v[2]) for k,v in expected.items() if k in actual and actual[k][2]==v[2]))
@@ -73,7 +76,9 @@ def audit(path,d):
             for n in xp(nr,'./w:'+tag+'[not(@w:type) or @w:type="normal"]'):
                 nid=n.get(W+'id'); checks[nid]=compare(n,d['notes'][name].get(nid,[]))
             notes[name]=checks
-        return {'body':body_report,'notes':notes,
+        extras={n:compare(xml(z.read(n)),d['headers_footers'].get(n,[])) for n in z.namelist() if re.fullmatch(r'word/(header|footer)[0-9]+\.xml',n)}
+        if set(extras)!=set(d['headers_footers']): raise ValueError('Header/footer inventory mismatch')
+        return {'body':body_report,'notes':notes,'headers_footers':extras,
                 'raw_xml_table_count':len(xp(body,'.//w:tbl')),
                 'raw_xml_paragraph_count':len(xp(body,'.//w:p')),
                 'audit_scope':'Canonical OOXML structural inventory; not visual/human reference'}

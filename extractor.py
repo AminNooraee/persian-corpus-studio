@@ -129,6 +129,7 @@ def collect_style(z):
 def extract(path):
     path=Path(path)
     with zipfile.ZipFile(path) as z:
+        if len(z.namelist())!=len(set(z.namelist())): raise ValueError('Duplicate ZIP entries')
         if sum(x.file_size for x in z.infolist())>MAX_EXPANDED: raise ValueError('expanded archive exceeds limit')
         ex=Extractor(collect_style(z)); body=parse(z.read('word/document.xml')).find(W+'body')
         blocks=list(ex.blocks(body)); notes={}; extras={}
@@ -137,12 +138,15 @@ def extract(path):
             if part not in z.namelist(): continue
             for n in parse(z.read(part)).findall(W+tag):
                 if n.get(W+'type') not in (None,'normal'): continue
-                notes[name][n.get(W+'id')]=list(ex.blocks(n))
+                nid=n.get(W+'id')
+                if nid is None or nid in notes[name]: raise ValueError('Missing or duplicate note ID')
+                notes[name][nid]=list(ex.blocks(n))
         for n in z.namelist():
             import re
             if re.fullmatch(r'word/(header|footer)[0-9]+\.xml',n): extras[n]=list(ex.blocks(parse(z.read(n))))
         nodes=list(iter_nodes(blocks))
-        refs=[s for b in nodes if b['type']=='paragraph' for s in b['segments'] if s['type'] in ('footnote_reference','endnote_reference')]
+        all_nodes=nodes+[b for groups in notes.values() for blocks in groups.values() for b in iter_nodes(blocks)]+[b for blocks in extras.values() for b in iter_nodes(blocks)]
+        refs=[s for b in all_nodes if b['type']=='paragraph' for s in b['segments'] if s['type'] in ('footnote_reference','endnote_reference')]
         missing=[s for s in refs if s['note_id'] not in notes['footnotes' if s['type']=='footnote_reference' else 'endnotes']]
         if missing: ex.warnings.append({'type':'unresolved_note_references','refs':missing})
         if ex.symbol_count: ex.warnings.append({'type':'legacy_font_symbols','count':ex.symbol_count,'detail':'Raw character/font preserved; no guessed Unicode mapping.'})

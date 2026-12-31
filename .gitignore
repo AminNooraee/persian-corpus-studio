@@ -39,3 +39,6 @@ build/
 .vscode/
 .idea/
 .DS_Store
+
+# Generated local benchmark workloads and reports
+benchmark_*/

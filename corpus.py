@@ -132,7 +132,7 @@ def build(root,out,catalog):
     dest=out/snapshot_id
     if dest.exists():
         m=json.loads((dest/'manifest.json').read_text(encoding='utf-8'))
-        if m['snapshot_id']!=snapshot_id or any(filehash(dest/name)!=sha for name,sha in m['files'].items()):raise ValueError('Existing snapshot fails integrity verification')
+        if m['snapshot_id']!=snapshot_id or m['fingerprint']!=fingerprint or set(m['files'])!={'documents.jsonl','paragraphs.jsonl','notes.jsonl','note_refs.jsonl','corpus.sqlite3','summary.json'} or any(filehash(dest/name)!=sha for name,sha in m['files'].items()):raise ValueError('Existing snapshot fails integrity verification')
         return dest,m
     tmp=Path(tempfile.mkdtemp(prefix='.building-',dir=out))
     try:
