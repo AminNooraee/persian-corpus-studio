@@ -26,7 +26,7 @@ JSONL encodes one object per line; JSON encodes the same objects in an array.
 
 Retrieve the paragraph by paragraph_id from corpus.sqlite3 or paragraphs.jsonl and slice raw_text[start:end] to reconstruct the chunk. Source offsets are not page coordinates or byte offsets. The full normalized document (including segment metadata) is retained in the SQLite documents table. Header/footer passages are not indexed by default. The manifest records file hashes to detect accidental corruption; it is not a signed security boundary.
 
-### Additive context metadata (1.2 candidate)
+### Additive context metadata (1.2.0)
 
 `metadata.context_links` has schema `pcs.context.v1`:
 

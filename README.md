@@ -2,7 +2,7 @@
 
 **An offline, provenance-preserving DOCX-to-RAG dataset pipeline for Persian and Arabic.**
 
-Version: 1.2.0-rc.1 · Python 3.11+ · MIT (source code only) · [راهنمای فارسی](docs/README_FA.md)
+Version: 1.2.0 · Python 3.11+ · MIT (source code only) · [راهنمای فارسی](docs/README_FA.md)
 
 PCS converts a folder of Word documents into a versioned SQLite/JSONL corpus and chunk-level JSON/JSONL datasets. It keeps raw text, structural relationships, normalized retrieval views, and source offsets together. It does not require an LLM, API key, vector database, or internet access after dependency installation.
 
@@ -134,7 +134,7 @@ DOCX only; no PDF/OCR, image/chart understanding, semantic chunking, LLM questio
 
 MIT for this repository's original source code and documentation. Documents processed with PCS and resulting datasets are not covered by that license; users must independently verify rights to process, use and distribute them.
 
-## Quality diagnostics and benchmark (1.1 candidate)
+## Quality diagnostics and benchmark
 
 Each successful run also writes `quality_report.json` and an offline `quality_report.html` (locations in `LATEST.json`). The report contains per-document structural counts, Unicode observations, exact duplicate search-paragraph counts, short/empty-search chunks, and excluded nonempty paragraphs. A review flag is not a failure or semantic accuracy score. No source excerpts are included, but filenames may be sensitive.
 
@@ -146,9 +146,9 @@ Run the synthetic gold/stress benchmark in a **new output directory**:
 
 On Linux use `python benchmarks/run_benchmark.py --output benchmark_50 --documents 50 --long-paragraphs 1000`. The benchmark validates exact body paragraphs against generated gold, full eligible-source coverage, identical cold/warm dataset hashes and cache hits. It is not a visual-layout or RAG relevance benchmark. Use `--documents 200` for a larger workload. Do not commit generated datasets or local reports.
 
-This candidate retains the dataset v1 schema. Source/code signatures change between releases; caches rebuild and chunk IDs may change. Keep previous datasets and re-index if upgrading. Existing successful runs are not overwritten.
+Version 1.2.0 retains the dataset v1 schema. Source/code signatures change between releases; caches rebuild and chunk IDs may change. Keep previous datasets and re-index if upgrading. Existing successful runs are not overwritten.
 
-## Structure-aware chunking (1.2 candidate)
+## Structure-aware chunking (1.2.0)
 
 The default remains `paragraph`; select `hierarchical` or `lexical_structure` explicitly. Both preserve explicit headings, note scopes, table cells and textboxes; they balance long sentences and optimize contiguous core partitions (chunk count, short cores, lexical boundary penalty if enabled, then balance). Whole-unit overlap is added only into available space and stays within the configured cap. The lexical strategy uses local word overlap, not embeddings or translation matching. The budget is whitespace words, not model tokens.
 
@@ -160,6 +160,6 @@ Compare all five strategies on identical input:
 .\.venv\Scripts\python.exe benchmarks\compare_strategies.py --output benchmark_compare_50 --documents 50 --long-paragraphs 1000
 ```
 
-Or add `--input "D:\Books"` for local DOCX files. Output includes comparison.json and comparison.csv. It measures coverage, redundancy, chunk lengths, unavoidable small structural groups, context link counts and runtime; it is not a retrieval benchmark. Model-specific token budgets and embedding-based semantic segmentation require a selected tokenizer/model and are not implemented in this candidate.
+Or add `--input "D:\Books"` for local DOCX files. Output includes comparison.json and comparison.csv. It measures coverage, redundancy, chunk lengths, unavoidable small structural groups, context link counts and runtime; it is not a retrieval benchmark. Model-specific token budgets and embedding-based semantic segmentation require a selected tokenizer/model and are not implemented in this release.
 
 Version migration: chunk IDs may change due to code signatures; rebuild downstream indexes. Dataset v1 retains existing fields and adds optional context_links metadata.
