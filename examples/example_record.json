@@ -1,0 +1,69 @@
+{
+  "id": "d11a247ab29b26fe407e3bd5efb924b06254048072da400692bbb35758b80dd2",
+  "text": "راهنمای آزمایشی پردازش متن\nاین نوشته صرفاً برای آزمایش نرم‌افزار ساخته شده است. پژوهشگر می‌خواهد متن را بدون تغییر منبع جست‌وجو کند.\nاین نمونه شامل واژه‌های فارسی و عربی مانند كتاب و کِتاب و اعداد ۱۲۳ است.\nداده‌های نمونه",
+  "raw_text": "راهنمای آزمایشی پردازش متن\nاین نوشته صرفاً برای آزمایش نرم‌افزار ساخته شده است. پژوهشگر می‌خواهد متن را بدون تغییر منبع جست‌وجو کند.\nاین نمونه شامل واژه‌های فارسی و عربی مانند كتاب و کِتاب و اعداد ۱۲۳ است.\nداده‌های نمونه",
+  "search_text": "راهنمای آزمایشی پردازش متن این نوشته صرفاً برای آزمایش نرم‌افزار ساخته شده است. پژوهشگر می‌خواهد متن را بدون تغییر منبع جست‌وجو کند. این نمونه شامل واژه‌های فارسی و عربی مانند کتاب و کِتاب و اعداد 123 است. داده‌های نمونه",
+  "search_relaxed": "راهنمای آزمایشی پردازش متن این نوشته صرفا برای آزمایش نرم افزار ساخته شده است. پژوهشگر می خواهد متن را بدون تغییر منبع جست وجو کند. این نمونه شامل واژه های فارسی و عربی مانند کتاب و کتاب و اعداد 123 است. داده های نمونه",
+  "metadata": {
+    "schema": "pcs.rag.dataset.v1",
+    "snapshot_id": "558a787fec96d7d0fffbab01db73b8c38e2ea38d5ec4e9e6b00d209f9b78d814",
+    "document_id": "7a8a0fae07b9ad42ca09960e863d5937d7bc4ac9372b0a6aac6cef1a9e60fa9b",
+    "source_paths": [
+      "demo.docx"
+    ],
+    "title": "demo",
+    "source_url": null,
+    "rights_status": "unverified",
+    "release_allowed": false,
+    "scope": "body",
+    "container_context": [],
+    "heading_contexts": [
+      [
+        {
+          "level": 0,
+          "paragraph_id": "04a6497b325af1fa55bf53bdbcb726a15e11f3aecad3935389464cc75b2a979b"
+        }
+      ],
+      [
+        {
+          "level": 0,
+          "paragraph_id": "04a6497b325af1fa55bf53bdbcb726a15e11f3aecad3935389464cc75b2a979b"
+        },
+        {
+          "level": 1,
+          "paragraph_id": "91200f6244099578b2b2f8e79af6c7144ecfebbaa0f8e2aedec6049552dcb0a8"
+        }
+      ]
+    ],
+    "source_spans": [
+      {
+        "end": 26,
+        "paragraph_id": "04a6497b325af1fa55bf53bdbcb726a15e11f3aecad3935389464cc75b2a979b",
+        "start": 0
+      },
+      {
+        "end": 105,
+        "paragraph_id": "c2817714267b561236670a529ca5acff9bfa53aa8dba30539bd4ca7e7238e614",
+        "start": 0
+      },
+      {
+        "end": 72,
+        "paragraph_id": "ebe72ef78737b332e7b89429494db81798ee7c458eab3c8b22924617e8bf34c3",
+        "start": 0
+      },
+      {
+        "end": 14,
+        "paragraph_id": "91200f6244099578b2b2f8e79af6c7144ecfebbaa0f8e2aedec6049552dcb0a8",
+        "start": 0
+      }
+    ],
+    "paragraph_note_refs": [],
+    "paragraph_legacy_symbol_count": 0,
+    "word_count": 39,
+    "chunk_config": {
+      "max_words": 160,
+      "overlap_words_cap": 24,
+      "strategy": "paragraph"
+    }
+  }
+}
