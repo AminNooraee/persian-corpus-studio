@@ -1,0 +1,133 @@
+# Persian Corpus Studio (PCS)
+
+**An offline, provenance-preserving DOCX-to-RAG dataset pipeline for Persian and Arabic.**
+
+Version: 1.0.0 · Python 3.11+ · MIT (source code only) · [راهنمای فارسی](docs/README_FA.md)
+
+PCS converts a folder of Word documents into a versioned SQLite/JSONL corpus and chunk-level JSON/JSONL datasets. It keeps raw text, structural relationships, normalized retrieval views, and source offsets together. It does not require an LLM, API key, vector database, or internet access after dependency installation.
+
+## Quick start
+
+From the repository root, on Windows PowerShell:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1
+.\.venv\Scripts\python.exe examples\make_demo.py --output input
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\run.ps1
+```
+
+On Linux/macOS:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python -m unittest discover -v
+python examples/make_demo.py --output input
+python pipeline.py --input input --workspace workspace
+```
+
+The demo generates an original artificial document; no external book is included. Replace the demo input with your own authorized DOCX files in a separate input folder.
+
+## Use your own documents
+
+Place Word files in a directory (recursive traversal) and choose a **separate, non-nested** workspace:
+
+```bash
+python pipeline.py --input /path/to/documents --workspace /path/to/pcs-workspace \
+  --strategy paragraph --max-words 160 --overlap-words 24
+```
+
+Windows:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\run.ps1 -InputDirectory "D:\Books" -Workspace "D:\PCS_Workspace" -Strategy paragraph -MaxWords 160 -OverlapWords 24
+```
+
+Run the same command after adding, editing, deleting or renaming input documents. The latest input inventory determines the next dataset. Content hashes and algorithm/configuration hashes enable reuse of extraction/normalization and chunk artifacts for unchanged documents. The corpus index and output JSON files are rebuilt or reused as appropriate; old snapshots and successful outputs are retained. Identical DOCX bytes share one document ID, with multiple source paths recorded as aliases. Chunk IDs remain stable when unrelated documents are added; changing chunk configuration or code may change IDs.
+
+### Configurable chunking
+
+| Strategy | Behavior |
+|---|---|
+| fixed | Word windows with overlap up to the configured cap |
+| paragraph (default) | Packs paragraphs; splits an oversized paragraph at word boundaries |
+| sentence_structure | Heuristic punctuation boundaries and explicit heading context |
+
+All methods preserve document, body/note scope, and physical table-cell/textbox boundaries. No semantic model is used. The word budget counts whitespace-delimited words, **not model tokens**. Use the downstream model's tokenizer before embedding or generation.
+
+### Source catalog (optional)
+
+The default catalog is empty. Copy it to source_catalog.local.json and add metadata keyed by the exact SHA-256 of each DOCX, then pass --catalog (or PowerShell -Catalog). Supported keys are title, source_url, source_kind, rights_status and release_allowed. By default, unknown sources are unverified and not approved for publication. A flag does not establish legal permission.
+
+## Architecture
+
+```mermaid
+flowchart TD
+ A[DOCX input directory] --> B[Hash + incremental cache]
+ B --> C[OOXML extraction]
+ C --> D[Independent structural audit]
+ D --> E[Non-destructive normalization]
+ E --> F[Versioned SQLite + JSONL corpus]
+ F --> G[Configurable chunking]
+ G --> H[Coverage + reconstruction checks]
+ H --> I[dataset.json and dataset.jsonl]
+```
+
+| Module | Responsibility |
+|---|---|
+| extractor.py | DOCX ZIP/XML parser; paragraphs, nested tables, textboxes, note references, styles and legacy glyph metadata |
+| audit.py | Canonical XML inventory; text, paths, order, table and note consistency |
+| normalizer.py | Raw-preserving NFC display and strict/relaxed search views |
+| corpus.py | Stable document/paragraph IDs, source metadata, SQLite and portable JSONL |
+| chunker.py | Three chunking strategies, source spans and coverage |
+| pipeline.py | Orchestration, immutable snapshots, caching, validation, safe publication |
+| test_*.py | Unit and integration tests, including incremental and failed-publish behavior |
+
+## Output
+
+Read workspace/LATEST.json for the absolute paths of the latest successful output. Each successful run has its own directory.
+
+```text
+workspace/
+  LATEST.json
+  cache/extract/
+  cache/chunks/
+  corpora/<snapshot-id>/
+    corpus.sqlite3
+    documents.jsonl
+    paragraphs.jsonl
+    notes.jsonl
+    note_refs.jsonl
+    manifest.json
+    summary.json
+  runs/<run-id>/
+    dataset.json
+    dataset.jsonl
+    summary.json
+```
+
+dataset.json is an array of chunk records; dataset.jsonl has one record per line. See [output schema](docs/OUTPUT_SCHEMA.md) and [synthetic example](examples/example_record.json). The latter is generated from the included artificial demo, not from any external book.
+
+For embedding, a reasonable starting point is text (NFC display view); for lexical search, use search_text or search_relaxed; for quotations, use raw_text and source spans. These are **retrieval passages**, not generated QA instruction pairs. PCS does not perform embedding or vector indexing.
+
+## Quality and failure behavior
+
+- Extraction and structure checks against canonical OOXML; alternate representations are selected deterministically rather than duplicated.
+- Raw source structure is preserved through normalization and verified by hash/round-trip checks.
+- SQLite foreign-key and integrity checks; export round trips; chunk coverage and reconstruction.
+- Any failed document blocks the new dataset. The previous LATEST.json stays unchanged. Inspect workspace/last_error.json, fix or remove the failing input, and rerun.
+- A workspace lock prevents overlapping runs. Remove a stale lock only after verifying that no process is running.
+- Generated datasets and source files are intentionally ignored by Git. Store private inputs and workspaces outside the repository. Cache and old runs consume disk space and are retained; manage retention deliberately.
+
+## Evaluation
+
+Development validation: 3 real Persian/Arabic DOCX files, plus artificial test documents. With paragraph chunking (160 words, overlap cap 24), the integrated pipeline produced 376 passages across the three real documents, covering all 110,565 eligible source codepoints. Prior Windows execution confirmed the same passage count and coverage. The standalone release is tested locally with 26+ unit/integration cases; the repository workflow is configured for Linux/Windows on Python 3.11–3.13 and must run before claiming its matrix passed. These results measure structural extraction/coverage, not semantic retrieval accuracy or visual reproduction. No test books or extracted book data are distributed.
+
+## Limitations
+
+DOCX only; no PDF/OCR, image/chart understanding, semantic chunking, LLM question generation, embeddings, vector indexing, or GUI. Textboxes and note scopes are processed but visual reading order and unsupported drawing content are not fully validated. Legacy font symbols remain recorded as raw font/code metadata and are not guessed into Unicode. Heading contexts depend on extractable outline levels. References attached to chunks are paragraph-level, not exact in-chunk positions. Memory use is not yet optimized for very large corpora. Rights flags do not enforce access control.
+
+## License
+
+MIT for this repository's original source code and documentation. Documents processed with PCS and resulting datasets are not covered by that license; users must independently verify rights to process, use and distribute them.
